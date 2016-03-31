@@ -124,31 +124,54 @@ Some of the classes are no longer supported by the server.  Things like `Overrid
 
 A datastore in the form of an SQL database was ported.  The original app used Google Appengine's Datastore (NoSQL db).  I've decided to go with an embedded Apache Derby database.  This decision is not without its problems, but I will discuss that in more detail when we talk about the deployment of the docker container to the cloud.
 
+All access to the db is abstracted into the `DataStore` class.  The pattern should be obvious, just basic getters and setters to get data to/from the db.  A bunch of ddl code to create a fresh database when one isn't found and I added c3p0 to provide a jdbc connection pool, which should benefit during heavier usage.  The connection pool uses the default settings, which probably could use some tweaking if these app sees anywhere near the same kind of traffic as the original did during its peak usage (~25000 hits per day, mostly concentrated in the 7pm-1am time window).
+
+Google the JDBC driver for Derby plus the c3p0 pool project for more details on those apis.
+
 ## Caching
 
-Was memcache via appengine; now ehcache.  Memory only cache, etc.
-
-details to come...
+Replaced appengine's memcache with ehcache.  Access the singleton `AppRuntime` class, which contains an instance of the cache to be used.  The monitors are what use this cache.  They will add entries as they parse status data.  Typically you'll cache them for 2 minutes at a time.  Using an in-memory only cache, which makes sense as the cache is short lived so writing it to disk is really just a waste.
 
 ## Monitors
 
-Basically dumped verbatim except slight mods to utilize the new cache and datastore apis.  All groovy code, etc.
+All monitors that I've written and I know to be working were added to the repository.  There are monitors for the big 5 plus a few others that worked the last time I enabled them on the old site (NASCAR, F1, CFL, MLS).  There are few one off monitors in there that you may find useful (World Cup, Junior Hockey, etc.).  Only the big 5 were tested, but any of the ones in the repo were at least touched up to utilize the new datastore and cache apis.
 
-details to come...
+All the monitors are written in groovy and utilize either groovy's internal json parsing libs or if it's html parsing then jsoup is the lib I highly recommend.
+
+I think you'll find the monitors pretty straightforward, especially the ones that parse json.  Basically pull down the data, eyeball it then write the code to dig into the details you need.
 
 ## J2EE Runtime
 
-Was Appengine's runtime for Java; now a docker container with Jetty 9.x
+Replaced appengine's Java runtime with a standard Java 7 runtime + Jetty 9.x app container inside a docker container.  So if you're hosting on a private vm with "local" storage then this container should run just fine.  The one caveat is you'll want to create a volume for the directory where the db is stored (details below).
 
-(details to come)
+If you plan on deploying the container on a cloud host (Amazon, Google, IBM, etc.) then you might have some problems just deploying this container (details below).
+
+## Debugging
+
+So in the test source folder there is a Driver class.  Just run the driver and it will launch the app within your IDE on port 8080 (mod as necessary in the driver code).  This will allow you to debug the app locally as necessary.  I did not port any of the unit tests or functional tests from the old code base -- too much vendor lock.  This port is so minimal that a manual test environment with a debugger should be good enough.  I did leave references in the gradle build file to some test tools that might be useful if someone decides to write automated tests in the future.
 
 ## Deployment of container to the cloud
 
-Used IBM Bluemix; ran into issues
+So you want to run the docker container in the cloud.  As portable as docker containers are, they are 100% perfect, as I've learned.  Here are my experiences:
 
-  * volumes can only be mounted and written by root
-  * volumes are provided as nfs mounts on bluemix; appears derby doesn't like that
-  * discuss why  a volume is pretty important to use for the db in production
-  * discuss sol'n/workaround ideas (i.e. leverage cloud privder's db services instead of embedded derby, etc.)
+I decided to give IBM's Bluemix cloud a go mainly because they claimed to run docker containers as is and I've never tried the IBM cloud offering so I figured this was a good opportunity.  For the most part, their claims hold up.  The docker container I generated runs as is on their platform.  However, that's **only** if I don't use a volume for the database storage.
 
-*Anything else??*
+### Why use a volume for db storage?
+
+So if you start to add mappings for anything other than the big 4 (which include static maps that populate the data at db creation) then you'll want the database to survive container refreshes.  If you don't store the db in a volume then when you destroy the container, maybe to update the code, fix bugs, etc., then you also destroy the db and a new container will only load any static maps you've defined.  By using a volume, the db is separate from the container that's using it.  This docker 101 and so just head over to their docs for more details.
+
+### Bluemix specific issues
+
+Bluemix provides its data volumes as NFS mounts within your container.  Nothing wrong with that per se, except the volume is mounted as root and only writable by root within the container.  Not ideal.  I was able to work around this by just running the jetty process as root.  This isn't the ideal solution and there are docs on bluemix describing how to actually change the ownership of the mount, but it was a long process that I wasn't interested in following just for a test deploy so I went with the path of least resistance.
+
+So I was able to get jetty access to the volume, but then the app just hung anytime it tried to access the derby db.  I didn't spend much time on this but my guess is there were issues with file locking on the nfs mount and derby didn't react too well to the underlying nfs configuration.  I could be totally wrong, but as soon as I dropped the volume and just stored the db within the container, all was good again so I'm pretty sure the issue is derby + nfs isn't getting along.
+
+And so that's my warning about deploying the docker container on a cloud provider.  As portable as the container might be, you could still run into environment issues that will need to be addressed.
+
+How would I address this issue going forward if I were actually deploying a production version of this container on bluemix?  Simply, I'd dump the derby db and instead utilize bluemix's services api layer.  One of those services is a postgresql database.  Definitely, 100% will solve the problem I was seeing.  Of course, the downside is that you're starting let some vendor lock creep in.  I don't think postgresql is too deep a vendor lock situation, but it's something to keep in mind.  Bottom line: if you're going to try and run the container on a cloud environment then you're probably going to have to tweak things a bit and utilize some of that provider's apis for the best runtime experience.
+
+## A complete 180 alternative
+
+Finally, I'll mention an alternative to deploying this container on the cloud for all to access.  Instead, mod the SRE plugin to just deploy this entire app as part of the plugin.  Every user gets its own copy of this web service and utilizes it as needed.  The original versions of SRE went this way so it may be something to consider.  The reason I moved to web service was that I could separate the monitors from the clients and so if I needed to fix monitors I could and then redeploy them in the cloud without having to do a new release of the SRE plugin.  This was nice and I'm glad I did it that way.  But if you keep the monitors and the factory static meaning a change in monitors requires a rebuild of the app anyways, then maybe it's just as easy to rebuild the SRE plugin and redeploy it?  The benefit is that you don't need to host anything for all to use.  The downside is that you'll end up doing a lot of extra SRE releases as monitors need tweaking, etc.  As a comparison, I think the last release of the SRE plugin is from 2011 or 2012.  During that time, I probably did 3-4 updates of the web service per year to fix or add new monitors as needed.  Anyway, something to consider.
+
+Best of luck to those who decide to take this over!!
