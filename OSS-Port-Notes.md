@@ -107,3 +107,48 @@ The old web site had this web page available at `events.groovy`, `events.jsp` an
 I did port this page, but the page I created is just a plain text dump of the info instead of an html page with tables, etc.  It's all in the `EventsServlet`.  A little tlc to pretty it up might be necessary, but that's up to those who take this over.
 
 ## Common data structures
+
+So I wrote a C# and Java client library for this web service a few years back.  The Java library is what is used by the SRE plugin.  The C# library is (or was) used by another pvr project to do similar things that SRE is doing.
+
+I managed to find that project on googlecode and exported it to github.  It is available [here](https://github.com/livepvrdata-oss/livepvrdata-clients).
+
+This is significant because the json data structures that this client will send and expect to receive in response are exactly the various classes found in the `com.github.livepvrdata.common.data` package (and "sub" packages of it).
+
+Because of this, if you change these classes **you will break all existing clients!**  I'm not saying you can't modify these data structures, I'm just saying that if you do, you will likely need to create a new client library and make it available to the various clients accessing the service.  In the case of SageTV/SRE, that person is also you.
+
+You *could* add fields to the data structures and you shouldn't break the existing clients.  Under the hood, both the server and the client uses Google GSON to map json <-> pojo and it can handle additional fields.  But either way, if you don't want to break any existing clients out in the wild then you must treat all the classes in this package with special care.
+
+Some of the classes are no longer supported by the server.  Things like `OverrideSubmissionRequest` (and the corresponding response object).  As I mentioned above, I did not port the online handling of map updates.  But the clients in the wild still know how to produce these requests and send them and so I've included all these data structures in case someone wants to bring them back to life.  (As an aside, if a client were to send an override request to this port of the server, it would result in a 404 error response.)
+
+## Datastore
+
+A datastore in the form of an SQL database was ported.  The original app used Google Appengine's Datastore (NoSQL db).  I've decided to go with an embedded Apache Derby database.  This decision is not without its problems, but I will discuss that in more detail when we talk about the deployment of the docker container to the cloud.
+
+## Caching
+
+Was memcache via appengine; now ehcache.  Memory only cache, etc.
+
+details to come...
+
+## Monitors
+
+Basically dumped verbatim except slight mods to utilize the new cache and datastore apis.  All groovy code, etc.
+
+details to come...
+
+## J2EE Runtime
+
+Was Appengine's runtime for Java; now a docker container with Jetty 9.x
+
+(details to come)
+
+## Deployment of container to the cloud
+
+Used IBM Bluemix; ran into issues
+
+  * volumes can only be mounted and written by root
+  * volumes are provided as nfs mounts on bluemix; appears derby doesn't like that
+  * discuss why  a volume is pretty important to use for the db in production
+  * discuss sol'n/workaround ideas (i.e. leverage cloud privder's db services instead of embedded derby, etc.)
+
+*Anything else??*
