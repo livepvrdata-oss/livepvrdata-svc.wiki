@@ -152,7 +152,7 @@ So in the test source folder there is a Driver class.  Just run the driver and i
 
 ## Deployment of container to the cloud
 
-So you want to run the docker container in the cloud.  As portable as docker containers are, they are 100% perfect, as I've learned.  Here are my experiences:
+So you want to run the docker container in the cloud.  As portable as docker containers are, they are not 100% perfect, as I've learned.  Here are my experiences:
 
 I decided to give IBM's Bluemix cloud a go mainly because they claimed to run docker containers as is and I've never tried the IBM cloud offering so I figured this was a good opportunity.  For the most part, their claims hold up.  The docker container I generated runs as is on their platform.  However, that's **only** if I don't use a volume for the database storage.
 
